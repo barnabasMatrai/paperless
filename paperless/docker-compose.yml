@@ -32,6 +32,12 @@ services:
         condition: service_started
       elasticsearch:
         condition: service_healthy
+      # Erst starten, damit die ocr.results-Exchange (Fanout) des OCR-Workers
+      # existiert, bevor die Queue ocr.results.index und die Bindung angelegt
+      # werden. Deklariert wird die Exchange einmalig durch den OCR-Worker,
+      # die Queue und Bindung hier (vgl. RabbitMQConfig in der paperless-API).
+      ocr-worker:
+        condition: service_started
     environment:
       DB_HOST: db
       DB_PORT: 5432
@@ -93,8 +99,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
-      elasticsearch:
-        condition: service_healthy
     environment:
       SPRING_RABBITMQ_HOST: paperless-mq
       SPRING_RABBITMQ_PORT: 5672
@@ -107,6 +111,31 @@ services:
       MINIO_SECRET_KEY: paperless-min
       MINIO_BUCKET: documents
 
+  # --- GenAI-Worker: fasst OCR-Ergebnisse mit Google Gemini zusammen ------------------------
+  genai-worker:
+    build:
+      context: ../genai-worker
+      dockerfile: Dockerfile
+    container_name: paperless-genai-worker
+    restart: unless-stopped
+    depends_on:
+      paperless-mq:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    # GEMINI_API_KEY / GEMINI_MODEL aus .env im genai-worker-Projektstamm laden
+    # (env_file wird relativ zu dieser docker-compose.yml aufgelöst; nicht ins Repo committen).
+    env_file:
+      - path: ../genai-worker/.env
+        required: false
+    environment:
+      SPRING_RABBITMQ_HOST: paperless-mq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: paperless-mq
+      SPRING_RABBITMQ_PASSWORD: paperless-mq
+      SPRING_RABBITMQ_VIRTUAL_HOST: paperless
+
+      # GenAIWorker -> Elasticsearch (document indexing, index "documents")
       ELASTICSEARCH_URIS: http://elasticsearch:9200
 
   # --- Infrastructure: MinIO (Object Storage) ------------------------------------------------
