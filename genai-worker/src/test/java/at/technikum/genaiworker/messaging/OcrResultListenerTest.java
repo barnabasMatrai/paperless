@@ -2,6 +2,9 @@ package at.technikum.genaiworker.messaging;
 
 import at.technikum.genaiworker.genai.GenAiException;
 import at.technikum.genaiworker.genai.GeminiClient;
+import at.technikum.genaiworker.search.DocumentIndexService;
+import at.technikum.genaiworker.search.ProcessedDocument;
+import at.technikum.genaiworker.search.SearchIndexException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -27,27 +30,30 @@ class OcrResultListenerTest {
     @Mock
     private SummaryResultPublisher summaryResultPublisher;
 
+    @Mock
+    private DocumentIndexService documentIndexService;
+
     @InjectMocks
     private OcrResultListener listener;
 
     @Test
     void rejectsNullEvent() {
         assertThrows(AmqpRejectAndDontRequeueException.class, () -> listener.onMessage(null));
-        verifyNoInteractions(geminiClient, summaryResultPublisher);
+        verifyNoInteractions(geminiClient, summaryResultPublisher, documentIndexService);
     }
 
     @Test
     void rejectsBlankDocumentId() {
         assertThrows(AmqpRejectAndDontRequeueException.class,
                 () -> listener.onMessage(new OcrDocumentEvent("  ", "some text")));
-        verifyNoInteractions(geminiClient, summaryResultPublisher);
+        verifyNoInteractions(geminiClient, summaryResultPublisher, documentIndexService);
     }
 
     @Test
     void skipsEmptyContentWithoutCallingGemini() {
         assertDoesNotThrow(() -> listener.onMessage(new OcrDocumentEvent("42", null)));
         assertDoesNotThrow(() -> listener.onMessage(new OcrDocumentEvent("42", "   ")));
-        verifyNoInteractions(geminiClient, summaryResultPublisher);
+        verifyNoInteractions(geminiClient, summaryResultPublisher, documentIndexService);
     }
 
     @Test
@@ -57,6 +63,7 @@ class OcrResultListenerTest {
         assertDoesNotThrow(() -> listener.onMessage(new OcrDocumentEvent("42", "Rechnung Nr. 123")));
 
         verify(summaryResultPublisher).publish(new SummaryResultEvent("42", "Eine Rechnung mit der Nummer 123."));
+        verify(documentIndexService).index(any(ProcessedDocument.class));
     }
 
     @Test
@@ -66,7 +73,7 @@ class OcrResultListenerTest {
 
         assertThrows(AmqpRejectAndDontRequeueException.class,
                 () -> listener.onMessage(new OcrDocumentEvent("42", "Rechnung Nr. 123")));
-        verifyNoInteractions(summaryResultPublisher);
+        verifyNoInteractions(summaryResultPublisher, documentIndexService);
     }
 
     @Test
@@ -76,5 +83,15 @@ class OcrResultListenerTest {
 
         assertThrows(AmqpRejectAndDontRequeueException.class,
                 () -> listener.onMessage(new OcrDocumentEvent("42", "Rechnung Nr. 123")));
+    }
+
+    @Test
+    void stillPublishesSummaryWhenIndexingFails() {
+        when(geminiClient.summarize("Rechnung Nr. 123")).thenReturn("Zusammenfassung");
+        doThrow(new SearchIndexException("es down", new RuntimeException()))
+                .when(documentIndexService).index(any(ProcessedDocument.class));
+
+        assertDoesNotThrow(() -> listener.onMessage(new OcrDocumentEvent("42", "Rechnung Nr. 123")));
+        verify(summaryResultPublisher).publish(new SummaryResultEvent("42", "Zusammenfassung"));
     }
 }

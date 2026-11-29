@@ -1,5 +1,6 @@
 package at.technikum.genaiworker.genai;
 
+import at.technikum.genaiworker.config.DotEnv;
 import at.technikum.genaiworker.config.GeminiProperties;
 import at.technikum.genaiworker.genai.GeminiApi.Candidate;
 import at.technikum.genaiworker.genai.GeminiApi.Content;
@@ -45,19 +46,36 @@ public class GeminiClient {
     private static final Duration INITIAL_BACKOFF = Duration.ofSeconds(2);
     private static final Set<Integer> RETRYABLE_STATUS = Set.of(429, 500, 502, 503, 504);
 
+    private static final String DEFAULT_MODEL = "gemini-3.5-flash";
+
     private final GeminiProperties properties;
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
+    /** Resolved from GEMINI_API_KEY: process env (System.getenv) -> .env -> Spring property. */
+    private final String apiKey;
+    /** Resolved from GEMINI_MODEL: process env (System.getenv) -> .env -> Spring property -> default. */
+    private final String model;
+
     public GeminiClient(GeminiProperties properties) {
         this.properties = properties;
+        // GEMINI_API_KEY / GEMINI_MODEL come from a .env file in the genai-worker project root.
+        this.apiKey = firstNonBlank(
+                System.getenv("GEMINI_API_KEY"),   // real environment wins
+                DotEnv.get("GEMINI_API_KEY"),       // .env in genai-worker project root
+                properties.apiKey());
+        this.model = firstNonBlank(
+                System.getenv("GEMINI_MODEL"),      // real environment wins
+                DotEnv.get("GEMINI_MODEL"),         // .env in genai-worker project root
+                properties.model(),
+                DEFAULT_MODEL);
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
     }
 
     public String summarize(String text) {
-        if (!properties.hasApiKey()) {
+        if (apiKey == null || apiKey.isBlank()) {
             throw new GenAiException("No Gemini API key configured (GEMINI_API_KEY is empty)");
         }
 
@@ -82,7 +100,7 @@ public class GeminiClient {
 
     private String callGemini(HttpRequest request, int inputLength, int attempt) {
         log.info("Sending {} characters to Gemini (model={}, attempt {}/{})",
-                inputLength, properties.model(), attempt, MAX_ATTEMPTS);
+                inputLength, model, attempt, MAX_ATTEMPTS);
         long start = System.currentTimeMillis();
 
         HttpResponse<String> response = send(request);
@@ -112,12 +130,12 @@ public class GeminiClient {
         GenerateContentRequest body = new GenerateContentRequest(List.of(
                 new Content(List.of(new Part(PROMPT.formatted(input))))));
 
-        URI uri = URI.create(properties.baseUrl() + "/models/" + properties.model() + ":generateContent");
+        URI uri = URI.create(properties.baseUrl() + "/models/" + model + ":generateContent");
 
         return HttpRequest.newBuilder(uri)
                 .timeout(properties.timeout())
                 .header("Content-Type", "application/json")
-                .header("x-goog-api-key", properties.apiKey())
+                .header("x-goog-api-key", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(body)))
                 .build();
     }
@@ -185,6 +203,15 @@ public class GeminiClient {
             // kein JSON im erwarteten Format -> Rohtext verwenden
         }
         return abbreviate(body);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private static String abbreviate(String s) {

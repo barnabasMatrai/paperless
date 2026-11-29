@@ -1,13 +1,20 @@
 package at.technikum.paperless.config;
 
+import at.technikum.paperless.messaging.DocumentDeletedEvent;
+import at.technikum.paperless.messaging.OcrDocumentEvent;
+import at.technikum.paperless.messaging.SummaryResultEvent;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.FanoutExchange;
 import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.support.converter.DefaultJacksonJavaTypeMapper;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import java.util.HashMap;
+import java.util.Map;
 
 @Configuration
 public class RabbitMQConfig {
@@ -62,6 +69,21 @@ public class RabbitMQConfig {
 
     @Bean
     public MessageConverter messageConverter() {
-        return new JacksonJsonMessageConverter();
+        JacksonJsonMessageConverter converter = new JacksonJsonMessageConverter();
+
+        DefaultJacksonJavaTypeMapper typeMapper = new DefaultJacksonJavaTypeMapper();
+        // Events kommen aus anderen Subprojekten; den __TypeId__-Header nicht als Klasse aufloesen.
+        typeMapper.setTrustedPackages("*");
+        // Producer-Klassen auf die eigenen Event-Records mappen (Klassen sind nicht im Classpath).
+        Map<String, Class<?>> idClassMapping = new HashMap<>();
+        idClassMapping.put("at.technikum.genaiworker.messaging.SummaryResultEvent", SummaryResultEvent.class);
+        idClassMapping.put("at.technikum.ocrworker.messaging.OcrDocumentEvent", OcrDocumentEvent.class);
+        idClassMapping.put("at.technikum.paperless.messaging.OcrDocumentEvent", OcrDocumentEvent.class);
+        idClassMapping.put("at.technikum.paperless.messaging.DocumentDeletedEvent", DocumentDeletedEvent.class);
+        idClassMapping.put("at.technikum.ocrworker.messaging.DocumentDeletedEvent", DocumentDeletedEvent.class);
+        typeMapper.setIdClassMapping(idClassMapping);
+
+        converter.setJavaTypeMapper(typeMapper);
+        return converter;
     }
 }

@@ -16,7 +16,7 @@
     <version>0.0.1-SNAPSHOT</version>
 
     <name>genai-worker</name>
-    <description>GenAI worker for the Paperless document management system (summaries of OCR results)</description>
+    <description>GenAI worker for the Paperless document management system (AI-based document processing, summaries, Elasticsearch indexing; connects to MessageBus, Elasticsearch, Google Gemini)</description>
 
     <properties>
         <java.version>25</java.version>
@@ -34,6 +34,12 @@
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+        </dependency>
+
+        <!-- Elasticsearch (document indexing) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-elasticsearch</artifactId>
         </dependency>
 
         <!-- Lombok -->
